@@ -1466,8 +1466,13 @@ public final class DayBridge extends DayRuntime {
             }
         });
         rv.setAdapter(new RecyclerView.Adapter<DayCellHolder>() {
-            public int getItemCount() { return nativeListLen(hostId); }
+            // The count RecyclerView was last told about, not Day's live count: the rows can
+            // change on the Rust side before the splice or reload that announces them reaches
+            // this view, and a layout pass in between would see a count no notification
+            // carried it to (the "Inconsistency detected" crash).
+            public int getItemCount() { return rv.shown >= 0 ? rv.shown : nativeListLen(hostId); }
             @Override public int getItemViewType(int position) {
+                if (position >= nativeListLen(hostId)) return LIST_ROW;
                 return rv.rowKind(position);
             }
             public DayCellHolder onCreateViewHolder(ViewGroup parent, int viewType) {
@@ -1500,6 +1505,9 @@ public final class DayBridge extends DayRuntime {
                 return new DayCellHolder(cell);
             }
             public void onBindViewHolder(DayCellHolder h, int position) {
+                // A row Day has already dropped, laid out before the notification that drops
+                // it here: left as it is until that notification arrives.
+                if (position >= nativeListLen(hostId)) return;
                 nativeListBind(hostId, position, h.itemView);
                 if (selectable && h.getItemViewType() == LIST_ROW) {
                     // A rebound holder inherits the row's selection state; the sync patch
@@ -5415,7 +5423,9 @@ public final class DayBridge extends DayRuntime {
                 // index, `Menu.NONE` is 0, and a heading carrying 0 made `findItem(0)` answer
                 // with the subheader instead of the first row, so the indicator never appeared
                 // on it. Anything past the row count works; this is unmistakable in a log.
-                into = menu.addSubMenu(group, SECTION_ID_BASE + group, group, sections[i]);
+                // Ordered by its first row's index, as the rows are: ordered by its group number
+                // it sorted among the rows before it.
+                into = menu.addSubMenu(group, SECTION_ID_BASE + group, i, sections[i]);
             }
             MenuItem it = into.add(group, ROW_ID_BASE + i, i, items[i]);
             it.setCheckable(true);
